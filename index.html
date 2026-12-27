@@ -69,6 +69,57 @@
             transform: rotate(calc(var(--rotate, 0deg) * -1)) scale(1.03);
             box-shadow: 8px 8px 0 #374151;
         }
+
+        .menu-photo-pill {
+            max-width: 100%;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .menu-photo-pill img {
+            flex-shrink: 0;
+        }
+        .menu-photo-lightbox {
+            position: fixed;
+            inset: 0;
+            z-index: 80;
+            background: rgba(17, 24, 39, 0.82);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+        }
+        .menu-photo-lightbox img {
+            max-width: min(92vw, 28rem);
+            max-height: 78vh;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border-radius: 16px;
+            border: 3px solid #fff;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+            background: #fff;
+        }
+        .menu-photo-caption {
+            margin-top: 12px;
+            color: #fff;
+            font-weight: 600;
+            text-align: center;
+        }
+        .menu-photo-close {
+            position: absolute;
+            top: max(12px, env(safe-area-inset-top));
+            right: 12px;
+            width: 40px;
+            height: 40px;
+            border-radius: 999px;
+            border: 2px solid #374151;
+            background: #FFE66D;
+            color: #374151;
+            font-size: 22px;
+            line-height: 1;
+            font-weight: 700;
+        }
     </style>
 </head>
 <body>
@@ -213,6 +264,52 @@
             return { emoji: fallbackEmoji, name: '' };
         }
 
+        function normalizeMenuPhotos(data) {
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+            const photos = {};
+            Object.entries(data).forEach(([name, path]) => {
+                if (typeof name === 'string' && name && typeof path === 'string' && path) {
+                    photos[name] = path;
+                }
+            });
+            return photos;
+        }
+
+        async function loadMenuPhotos() {
+            try {
+                const response = await fetch('./menu-photos.json');
+                if (!response.ok) throw new Error('菜单照片映射加载失败');
+                return normalizeMenuPhotos(await response.json());
+            } catch (error) {
+                console.error('获取菜单照片失败：', error);
+                return {};
+            }
+        }
+
+        const MenuDishPill = ({ item, photoSrc, onOpenPhoto, onPhotoError }) => {
+            if (!photoSrc) {
+                return (
+                    <span className="bg-white/90 px-3 py-1.5 rounded-full text-sm font-medium text-memphis-dark">{item.emoji} {item.name}</span>
+                );
+            }
+            return (
+                <button
+                    type="button"
+                    className="menu-photo-pill bg-white/90 pl-1 pr-3 py-1 rounded-full text-sm font-medium text-memphis-dark inline-flex items-center gap-1.5"
+                    onClick={() => onOpenPhoto({ name: item.name, src: photoSrc })}
+                    aria-label={`查看${item.name}的照片`}
+                >
+                    <img
+                        src={photoSrc}
+                        alt=""
+                        className="w-7 h-7 rounded-full object-cover"
+                        onError={() => onPhotoError(item.name)}
+                    />
+                    <span>{item.emoji} {item.name}</span>
+                </button>
+            );
+        };
+
         // 主页面
         const BabyPage = () => {
             const [days, setDays] = useState(0);
@@ -226,6 +323,9 @@
             const [menuFoods, setMenuFoods] = useState(null);
             const [menuTotal, setMenuTotal] = useState(null);
             const [menuStatus, setMenuStatus] = useState('idle');
+            const [menuPhotos, setMenuPhotos] = useState({});
+            const [failedMenuPhotos, setFailedMenuPhotos] = useState({});
+            const [menuPhotoPreview, setMenuPhotoPreview] = useState(null);
             const [showNameStory, setShowNameStory] = useState(false);
             const [activeTab, setActiveTab] = useState('home');
             const [wishes, setWishes] = useState([]);
@@ -422,6 +522,25 @@
                     console.log('🍽️ 菜单：', categories, menus.total);
                 });
             }, [activeTab, allergenView]);
+
+            // 菜单照片映射单独加载；失败时菜单仍按原来的文字展示
+            useEffect(() => {
+                if (activeTab !== 'allergen' || allergenView !== 'menu') return;
+                let cancelled = false;
+                loadMenuPhotos().then((photos) => {
+                    if (!cancelled) setMenuPhotos(photos);
+                });
+                return () => { cancelled = true; };
+            }, [activeTab, allergenView]);
+
+            useEffect(() => {
+                if (!menuPhotoPreview) return;
+                const onKeyDown = (event) => {
+                    if (event.key === 'Escape') setMenuPhotoPreview(null);
+                };
+                window.addEventListener('keydown', onKeyDown);
+                return () => window.removeEventListener('keydown', onKeyDown);
+            }, [menuPhotoPreview]);
 
             // 计算月龄
             const calculateAge = () => {
@@ -1185,8 +1304,15 @@
                                                             <div className="flex flex-wrap gap-2">
                                                                 {items.map((food, i) => {
                                                                     const item = menuItemView(food, section.fallbackEmoji);
+                                                                    const photoSrc = (!failedMenuPhotos[item.name] && menuPhotos[item.name]) || '';
                                                                     return (
-                                                                        <span key={i} className="bg-white/90 px-3 py-1.5 rounded-full text-sm font-medium text-memphis-dark">{item.emoji} {item.name}</span>
+                                                                        <MenuDishPill
+                                                                            key={i}
+                                                                            item={item}
+                                                                            photoSrc={photoSrc}
+                                                                            onOpenPhoto={setMenuPhotoPreview}
+                                                                            onPhotoError={(name) => setFailedMenuPhotos(prev => ({ ...prev, [name]: true }))}
+                                                                        />
                                                                     );
                                                                 })}
                                                             </div>
@@ -1583,6 +1709,31 @@
                             </div>
                         )}
                     </div>
+
+                    {menuPhotoPreview && (
+                        <div
+                            className="menu-photo-lightbox"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={menuPhotoPreview.name}
+                            onClick={() => setMenuPhotoPreview(null)}
+                        >
+                            <button
+                                type="button"
+                                className="menu-photo-close"
+                                aria-label="关闭照片"
+                                onClick={() => setMenuPhotoPreview(null)}
+                            >
+                                ×
+                            </button>
+                            <img
+                                src={menuPhotoPreview.src}
+                                alt={menuPhotoPreview.name}
+                                onClick={(event) => event.stopPropagation()}
+                            />
+                            <div className="menu-photo-caption">{menuPhotoPreview.name}</div>
+                        </div>
+                    )}
 
                     {/* 底部Tab导航栏 */}
                     <div className={`fixed bottom-0 left-0 right-0 z-50 pb-2 transition-opacity duration-150 ${isWishReorderMode ? 'opacity-0 pointer-events-none' : ''}`} style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}>
